@@ -222,7 +222,7 @@ def looks_like_test(path: str) -> bool:
     """Heuristic test detection, used only to prioritise files, never to decide anything."""
     lowered = path.lower()
     parts = lowered.split("/")
-    if any(part in TEST_PATH_MARKERS for part in parts[:-1]):
+    if any(part in TEST_PATH_MARKERS for part in parts):
         return True
     name = parts[-1]
     if name.startswith(("test_", "spec_", "test.", "conftest")):
@@ -240,7 +240,7 @@ def is_ignored(path: Path, root: Path) -> bool:
         parts = path.relative_to(root).parts
     except ValueError:
         return True
-    return any(part in IGNORED_DIRECTORIES for part in parts[:-1])
+    return any(part in IGNORED_DIRECTORIES for part in parts)
 
 
 def iter_source_files(

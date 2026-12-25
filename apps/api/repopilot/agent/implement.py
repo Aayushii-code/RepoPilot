@@ -97,17 +97,23 @@ def resolve_write_target(root: Path, relative: str) -> Path:
     """Return the absolute path to write, or refuse.
 
     Every check is on the string the plan supplied, because a path is rejected for what it
-    *says* as well as for where it lands: ``a/../b`` inside the checkout is still a path that
+    says as well as for where it lands: ``a/../b`` inside the checkout is still a path that
     was written to escape the check, and the containment test below would accept it.
     """
     normalised = relative.replace("\\", "/").strip()
     if not normalised:
         raise UnsafePathError("refusing to write an empty path")
 
-    parts = PurePosixPath(normalised).parts
+    # Reject absolute paths (POSIX leading slash, or Windows drive letter).
     if normalised.startswith("/") or PureWindowsPath(normalised).drive:
         raise UnsafePathError(f"refusing to write the absolute path '{relative}'")
-    if ".." in parts:
+    # UNC paths start with a backslash.
+    if normalised.startswith("\\"):
+        raise UnsafePathError(f"refusing to write the UNC path '{relative}'")
+
+    # Detect directory traversal attempts across all components.
+    parts = PurePosixPath(normalised).parts
+    if any(part == ".." for part in parts):
         raise UnsafePathError(f"refusing to write '{relative}': it leaves the workspace")
     if any(part == ".git" for part in parts):
         raise UnsafePathError(f"refusing to write '{relative}': it is inside the git directory")
