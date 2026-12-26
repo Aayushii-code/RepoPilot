@@ -28,6 +28,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import posixpath
 import shutil
 import stat
 import subprocess
@@ -42,6 +43,7 @@ from typing import Any, ClassVar, Literal
 
 from repopilot.agent.diagnose import DiagnosisRejectedError, generate_diagnosis
 from repopilot.agent.implement import (
+    MAX_SOURCE_CHARS,
     ChangeRejectedError,
     UnsafePathError,
     generate_file_change,
@@ -1206,14 +1208,14 @@ class ApplyImplementationPlanStep(Step):
 
         current = read_for_edit(root, path) or ""
         if selection.role == "modify" and not current:
-            return _FileAttempt(
-                status="skipped",
-                reason=(
-                    f"it is {target.stat().st_size} bytes, too large to rewrite safely"
-                    if exists
-                    else "it could not be read from the checkout"
-                ),
-            )
+            size = target.stat().st_size if exists else 0
+            if exists and size > MAX_SOURCE_CHARS:
+                reason = f"it is {size} bytes, too large to rewrite safely"
+            elif exists:
+                reason = "it could not be read from the checkout"
+            else:
+                reason = "it could not be read from the checkout"
+            return _FileAttempt(status="skipped", reason=reason)
 
         siblings = [other.path for other in targets if other.path != path]
         try:
@@ -1632,12 +1634,24 @@ class DiagnoseFailuresStep(Step):
         This list is the boundary for the whole step. A path that is not in it cannot be written,
         whatever the model says, and a file too large to quote is passed as ``None`` so the model
         knows it exists without being handed a truncated version to copy.
+
+        Entries always carry an explicit normalized path; duplicates are dropped by a seen-set so a
+        repeated write cannot produce repeated repairs, and unreadable files report ``None`` rather
+        than raising.
         """
         repaired: list[tuple[str, str | None]] = []
+        seen_paths: set[str] = set()
         for entry in ctx.state.get("written", []):
-            path = entry.get("path")
-            if not isinstance(path, str) or path in {known for known, _ in repaired}:
+            if not isinstance(entry, dict):
                 continue
+            payload = entry.get("payload") if isinstance(entry.get("payload"), dict) else entry
+            path = payload.get("path") or entry.get("path")
+            if not isinstance(path, str) or not path.strip():
+                continue
+            normalised = posixpath.normpath(path.replace("\\", "/").strip())
+            if normalised in seen_paths:
+                continue
+            seen_paths.add(normalised)
             root = ctx.local_path()
             try:
                 current = read_for_edit(root, path, max_chars=DIAGNOSIS_SNIPPET_CHARS)

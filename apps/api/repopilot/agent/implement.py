@@ -100,6 +100,10 @@ def resolve_write_target(root: Path, relative: str) -> Path:
     says as well as for where it lands: ``a/../b`` inside the checkout is still a path that
     was written to escape the check, and the containment test below would accept it.
     """
+    raw = relative.strip()
+    if raw.startswith("\\\\") or raw.startswith("//"):
+        raise UnsafePathError(f"refusing to write the UNC path '{relative}'")
+
     normalised = relative.replace("\\", "/").strip()
     if not normalised:
         raise UnsafePathError("refusing to write an empty path")

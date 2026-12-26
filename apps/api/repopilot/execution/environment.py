@@ -144,14 +144,14 @@ def build_execution_environment(
 
     if scope is None:
         # A safe fallback: mount the run's own checkout under the project's workspace root.
-        default_scope = str(Path(settings.workspace_dir).resolve())
-        if not default_scope.startswith("/"):
+        default_scope_path = Path(settings.workspace_dir).resolve()
+        if not default_scope_path.is_absolute():
             raise SandboxUnavailable(
                 "the docker execution backend needs a scoped workspace; provide an explicit scope or "
                 "set REPOPILOT_EXECUTION_BACKEND=docker with REPOPILOT_SANDBOX_WORKSPACE_DIR pointing at "
-                f"{default_scope}"
+                f"{default_scope_path}"
             )
-        scope = default_scope
+        scope = default_scope_path
 
     # Imported here rather than at module scope so that a local-only install never touches the
     # container module, and so the one-way dependency (environment -> docker -> sandbox) is obvious

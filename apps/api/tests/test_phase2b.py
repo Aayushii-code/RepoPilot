@@ -24,6 +24,7 @@ import pytest
 
 from repopilot.agent.implement import (
     MAX_CONTENT_CHARS,
+    MAX_SOURCE_CHARS,
     ChangeRejectedError,
     UnsafePathError,
     extract_file_content,
@@ -1041,3 +1042,111 @@ class TestPhase2BPipeline:
             "def run():\n    return 7\n"
         )
         await client.aclose()
+
+
+class TestWriteOneRegressionCases:
+    """The five cases Task 1.4 has to keep apart."""
+
+    async def test_missing_add_target_is_created_with_created_true(
+        self, settings: Settings, source_repo: Path
+    ) -> None:
+        client = ScriptedClient()
+        client.queue("src/new.py", "NEW = 1\n")
+        ctx = await build_context(settings, source_repo, llm=client, plan=False)
+        ctx.state["plan"] = ImplementationPlan.model_validate(
+            {
+                "summary": "add a module",
+                "approach": "new file",
+                "relevant_files": [{"path": "src/new.py", "reason": "new", "role": "add"}],
+                "steps": [],
+                "risks": [],
+                "test_strategy": "",
+            }
+        )
+
+        assert await ApplyImplementationPlanStep().execute(ctx) is StepOutcome.OK
+
+        root = ctx.local_path()
+        assert (root / "src" / "new.py").read_text(encoding="utf-8") == "NEW = 1\n"
+        events = await ctx.store.get_events(ctx.run.id)
+        written = [e for e in events if e.type is EventType.FILE_WRITTEN]
+        assert written and written[-1].data["path"] == "src/new.py"
+        assert written[-1].data["created"] is True
+
+    async def test_missing_modify_target_keeps_its_safe_skip(
+        self, settings: Settings, source_repo: Path
+    ) -> None:
+        client = ScriptedClient()
+        ctx = await build_context(settings, source_repo, llm=client, plan=False)
+        ctx.state["plan"] = ImplementationPlan.model_validate(
+            {
+                "summary": "touch a ghost",
+                "approach": "modify",
+                "relevant_files": [{"path": "src/ghost.py", "reason": "invented", "role": "modify"}],
+                "steps": [],
+                "risks": [],
+                "test_strategy": "",
+            }
+        )
+
+        with pytest.raises(StepFailed, match="no planned file could be written"):
+            await ApplyImplementationPlanStep().execute(ctx)
+
+        assert not (ctx.local_path() / "src" / "ghost.py").exists()
+        events = await ctx.store.get_events(ctx.run.id)
+        assert any("Left src/ghost.py alone" in e.message for e in events)
+
+    async def test_existing_oversized_modify_skips_with_a_size_reason(
+        self, settings: Settings, source_repo: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client = ScriptedClient()
+        ctx = await build_context(settings, source_repo, llm=client, plan=False)
+        big = ctx.local_path() / "big.py"
+        big.write_text("x = 1\n" * (MAX_SOURCE_CHARS // 5 + 1), encoding="utf-8")
+        ctx.state["plan"] = ImplementationPlan.model_validate(
+            {
+                "summary": "rewrite big",
+                "approach": "modify",
+                "relevant_files": [{"path": "big.py", "reason": "big", "role": "modify"}],
+                "steps": [],
+                "risks": [],
+                "test_strategy": "",
+            }
+        )
+
+        with pytest.raises(StepFailed, match="no planned file could be written"):
+            await ApplyImplementationPlanStep().execute(ctx)
+
+        events = await ctx.store.get_events(ctx.run.id)
+        reasons = [e.message for e in events if e.type is EventType.LOG]
+        assert any("too large to rewrite safely" in m for m in reasons)
+        assert any("bytes" in m for m in reasons)
+
+    async def test_existing_unreadable_modify_reports_unreadable_not_oversized(
+        self, settings: Settings, source_repo: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import repopilot.agent.implement as implement_module
+
+        monkeypatch.setattr(implement_module, "read_source", lambda *a, **k: None)
+        client = ScriptedClient()
+        ctx = await build_context(settings, source_repo, llm=client, plan=False)
+        small = ctx.local_path() / "small.py"
+        small.write_text("x = 1\n", encoding="utf-8")
+        ctx.state["plan"] = ImplementationPlan.model_validate(
+            {
+                "summary": "touch small",
+                "approach": "modify",
+                "relevant_files": [{"path": "small.py", "reason": "small", "role": "modify"}],
+                "steps": [],
+                "risks": [],
+                "test_strategy": "",
+            }
+        )
+
+        with pytest.raises(StepFailed, match="no planned file could be written"):
+            await ApplyImplementationPlanStep().execute(ctx)
+
+        events = await ctx.store.get_events(ctx.run.id)
+        reasons = [e.message for e in events if e.type is EventType.LOG]
+        assert any("could not be read from the checkout" in m for m in reasons)
+        assert not any("too large" in m for m in reasons)

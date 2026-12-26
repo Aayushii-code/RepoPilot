@@ -136,10 +136,12 @@ class TestExecutionEnvironmentInterface:
         """A fresh clone must be able to run a test without Docker installed."""
         assert build_execution_environment(Settings(_env_file=None)).name == "local"
 
-    def test_the_docker_backend_needs_a_scope(self) -> None:
+    def test_the_docker_backend_resolves_a_default_scope_safely(self) -> None:
         settings = Settings(_env_file=None, execution_backend="docker")
-        with pytest.raises(SandboxError, match="workspace directory to mount"):
-            build_execution_environment(settings)
+        built = build_execution_environment(settings)
+
+        assert built.workspace_root == settings.workspace_dir.resolve()
+        assert built.name == ExecutionBackend.DOCKER.value
 
     def test_an_unknown_backend_is_rejected_at_configuration_time(self) -> None:
         """A typo must fail at startup, not halfway through a run that looks like a broken repo."""
