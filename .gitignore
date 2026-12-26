@@ -74,3 +74,5 @@ repopilot-data/
 # something git can hold on to.
 workspaces/*
 !workspaces/README.md
+
+opencode.json
